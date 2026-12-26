@@ -15,7 +15,10 @@ import {
   buildLivePreset, describeWeather, isNightAt, tweenPreset, applyPrecipUniforms, snapshotRain,
   DEFAULT_CLOUD_DRIFT, DEFAULT_CIRRUS_DRIFT, PATAN,
 } from '@/ar/sky-model'
+import { cloudUniforms, cloudDetail } from '@/utils/cloud-detail'
 import { createGroundMaterial } from '@/utils/ground-material'
+import { loadVisibility, courtyardLight } from '@/utils/architecture'
+import { buildBatchedStaticGroup } from '@/tour/model-cache'
 import { enhanceTempleMaterials } from '@/utils/pbr-enhancer'
 import { EvalTelemetry } from '@/utils/eval-telemetry'
 import { fetchBinary } from '@/utils/fetchGz'
@@ -65,7 +68,7 @@ export class ARController {
 
   async init() {
     this._reportProgress(12, 'Loading AR tracker…')
-    const { THREE, GLTFLoader, RoomEnvironment, MindARThree } = await loadARDependencies()
+    const { THREE, GLTFLoader, MindARThree } = await loadARDependencies()
     this.THREE = THREE
 
     this.stitcher = new PoseStitcher(
@@ -157,9 +160,8 @@ export class ARController {
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.setClearColor(0x000000, 0)
 
-    const pmrem = new THREE.PMREMGenerator(renderer)
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
-    pmrem.dispose()
+    this._lightProbe = courtyardLight(THREE, renderer)
+    this.scene.environment = this._lightProbe.texture
 
     this._setupLights()
     this._setupAnchors()
@@ -286,13 +288,17 @@ export class ARController {
     this.scene.add(this.templeGroup)
 
     this._reportProgress(35, 'Loading Krishna Mandir…')
+    const visibility = loadVisibility(this.config.assets.model)
     const buf = await fetchBinary(this.config.assets.model, (ratio) => {
       this._reportProgress(35 + Math.max(0, Math.min(1, ratio)) * 42, 'Loading Krishna Mandir…')
     })
     this._reportProgress(78, 'Preparing temple geometry…')
     const gltf = await loader.parseAsync(buf, '')
     this._reportProgress(81, 'Preparing temple geometry…')
-    const model = gltf.scene
+    const { group: model } = buildBatchedStaticGroup(THREE, gltf.scene, {
+      lowTier: this.q.tier === 'low',
+      visibility: await visibility,
+    })
 
     const rawBox = new THREE.Box3().setFromObject(model)
     const size = rawBox.getSize(new THREE.Vector3())
@@ -312,6 +318,7 @@ export class ARController {
       lowTier: this.q.tier === 'low',
       maxAnisotropy: Math.min(8, this.renderer?.capabilities?.getMaxAnisotropy?.() || 4),
     })
+    this._model = model
     this.templeGroup.add(mount)
 
     this.templeGroup.updateMatrixWorld(true)
@@ -335,6 +342,7 @@ export class ARController {
       depthTest: true,
       defines: { FBM_MAX_OCTAVES: this.q.cloudOctaves },
       uniforms: {
+        ...cloudUniforms(THREE),
         uOctaves: { value: this._skyOctaves },
         uClouds: { value: 1.0 },
         zenith: { value: new THREE.Color() },
@@ -367,7 +375,7 @@ export class ARController {
         cirrusDrift: { value: new THREE.Vector3() },
       },
       vertexShader: `varying vec3 vP;
-        void main(){ vP = position;
+        void main(){ vP = position * 0.0025; // Keep length squared in mediump range.
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
       fragmentShader: `
         varying vec3 vP;
@@ -380,6 +388,8 @@ export class ARController {
         uniform vec3 moonDir, moonColor;
         uniform int uOctaves;
         uniform float uClouds;
+        uniform sampler2D cloudPhoto;
+        uniform bool cloudReady;
         float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
         float hash21(vec2 p){ p = fract(p * vec2(123.34, 345.45));
           p += dot(p, p + 34.345); return fract(p.x * p.y); }
@@ -491,15 +501,17 @@ export class ARController {
             vec3 baseShadow = mix(cloudShadowCol, cloudCol * 0.85, 1.0 - cloudShadow);
             vec3 litHighlight = cloudCol * (1.0 + rimGlow);
             cloudShade = mix(baseShadow, litHighlight, lit);
-            float horizonHaze = smoothstep(horizonFadeStart, horizonFadeEnd, dir.y);
+            float horizonHaze = smoothstep(0.005, 0.14, dir.y);
             finalAlpha = clamp(cloudMask * horizonHaze, 0.0, 1.0);
           }
 
+          ${cloudDetail}
           col = mix(col, cloudShade, finalAlpha);
           float sunOcclusion = mix(1.0, 0.20, finalAlpha);
           col += lightCol * (sunCore * sunBrightness * sunOcclusion) * (1.0 - moon);
           col += vec3(0.85, 0.9, 1.0) * flash;
           gl_FragColor = vec4(col, 1.0);
+          #include <colorspace_fragment>
         }`,
     })
 
@@ -617,6 +629,7 @@ export class ARController {
     if (this._rain) this._rain.visible = this._rainWanted()
 
     if (!envOn) {
+      if (this._model) this._setProbeStrength(1)
       this._flash = 0
       this._nextStrike = null
       this.audio?.stopRain()
@@ -735,13 +748,23 @@ export class ARController {
     else this._applyLiveLook(true)
   }
 
+  _setProbeStrength(strength) {
+    for (const mesh of [...this._model.children, this._ground]) {
+      const mat = mesh.material
+      if (!mat.isMeshStandardMaterial) continue
+      mat.userData.probeScale ??= mat.envMapIntensity
+      mat.envMapIntensity = mat.userData.probeScale * strength
+    }
+  }
+
   _applyEnvStyle(p) {
+    this._setProbeStrength(.21 + .72 * this.THREE.MathUtils.clamp((p.ambientIntensity - .35) / .35, 0, 1))
     if (this._sky) {
       const u = this._sky.material.uniforms
       u.zenith.value.set(p.skyZenith)
       u.horizon.value.set(p.skyHorizon)
       u.lightCol.value.set(p.lightColor)
-      u.sunBrightness.value = p.sunBrightness ?? 1.0
+      u.sunBrightness.value = p.sunBrightness ?? 0
       u.cloudCol.value.set(p.cloudColor)
       u.cloudShadowCol.value.set(p.cloudShadowColor || '#829db9')
       u.coverage.value = p.cloudCoverage
@@ -846,6 +869,10 @@ export class ARController {
     }
     this._restoreGUM()
     this.imuBridge?.dispose()
+    this._lightProbe?.dispose()
+    this._sky?.material.uniforms.cloudPhoto.value.dispose()
+    const mat = this._ground?.material
+    for (const map of [mat?.map, mat?.normalMap, mat?.roughnessMap]) map?.dispose()
     this.lightEstimator?.dispose()
     this.evalTelemetry?.dispose()
     this.audio.dispose()
@@ -980,6 +1007,13 @@ export class ARController {
 
     const rainCfg = this.config.environment.rain
     const stormActive = this._rain?.visible && this.templeGroup.visible
+
+    const wet = this._ground?.material.userData.wetUniforms
+    if (wet) {
+      wet.uTime.value = now
+      wet.uRainStrength.value = this._rain.visible ? Math.min(1, this._rainAudioScale()) : 0
+      wet.uWetness.value += ((this._rain.visible ? 1 : 0) - wet.uWetness.value) * (1 - Math.exp(-dt))
+    }
 
     if (stormActive && rainCfg?.lightning && this._lightningAllowed()) {
       const iv = rainCfg.strikeInterval

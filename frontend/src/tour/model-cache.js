@@ -11,6 +11,7 @@
  *    MeshLambertMaterial on `low`-tier devices for huge mobile GPU savings.
  */
 
+import { shadeRecesses, visibilityByMesh } from '@/utils/architecture';
 import { fetchBinary } from '@/utils/fetchGz';
 
 const _gltfPromiseCache = new Map();
@@ -215,9 +216,10 @@ function mergeBakedGeometries(THREE, geoms) {
  *
  * Returns a brand-new lightweight THREE.Group ready to place in the scene.
  */
-export function buildBatchedStaticGroup(THREE, sourceScene, { lowTier = false, enableShadows = false } = {}) {
+export function buildBatchedStaticGroup(THREE, sourceScene, { lowTier = false, enableShadows = false, visibility } = {}) {
   sourceScene.updateMatrixWorld(true);
 
+  const skyView = visibilityByMesh(sourceScene, visibility);
   const buckets = new Map(); // material → BufferGeometry[]
   const matCache = new Map();
   let originalDraws = 0;
@@ -227,13 +229,13 @@ export function buildBatchedStaticGroup(THREE, sourceScene, { lowTier = false, e
     if (Array.isArray(obj.material)) return; // skip multi-material primitives safely
     originalDraws++;
 
-    let mat = obj.material;
-    if (lowTier && mat) {
-      if (!matCache.has(mat)) {
-        matCache.set(mat, downshiftMaterialForLowTier(THREE, mat));
-      }
-      mat = matCache.get(mat);
+    // Scope shader and lighting changes to this view, leaving the cache untouched.
+    if (!matCache.has(obj.material)) {
+      const material = lowTier ? downshiftMaterialForLowTier(THREE, obj.material) : obj.material.clone();
+      if (skyView.size) shadeRecesses(material);
+      matCache.set(obj.material, material);
     }
+    const mat = matCache.get(obj.material);
 
     // Clamp texture anisotropy on low-end GPUs to reduce memory bandwidth
     if (lowTier && mat) {
@@ -244,6 +246,20 @@ export function buildBatchedStaticGroup(THREE, sourceScene, { lowTier = false, e
     // Unpack quantized/interleaved attributes to Float32 and bake world transform safely
     const cloned = cloneAndBakeWorld(THREE, obj.geometry, obj.matrixWorld, lowTier);
 
+    // Several gilded finials and eaves have no UVs. Give their procedural
+    // maps a consistent object-space projection before merging materials.
+    if (!lowTier && !cloned.attributes.uv) {
+      const pos = cloned.attributes.position;
+      const uv = new Float32Array(pos.count * 2);
+      for (let i = 0; i < pos.count; i++) {
+        uv[i * 2] = pos.getX(i) + .63 * pos.getZ(i);
+        uv[i * 2 + 1] = pos.getY(i) - .42 * pos.getZ(i);
+      }
+      cloned.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    }
+    if (skyView.has(obj)) {
+      cloned.setAttribute('skyView', new THREE.BufferAttribute(skyView.get(obj), 1, true));
+    }
     if (!buckets.has(mat)) buckets.set(mat, []);
     buckets.get(mat).push(cloned);
   });

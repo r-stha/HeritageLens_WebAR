@@ -59,7 +59,8 @@ async function readWithProgress(res, onProgress, fallbackBytes) {
  * @returns {Promise<ArrayBuffer>} the raw (decompressed) bytes of `url`.
  */
 export async function fetchBinary(url, onProgress) {
-  if (typeof DecompressionStream === 'function') {
+  // Express already compresses the plain URL using Content-Encoding.
+  if (import.meta.env.VITE_STATIC_MODE === 'true' && typeof DecompressionStream === 'function') {
     try {
       const res = await fetch(withGzSuffix(url))
       const ct = (res.headers.get('Content-Type') || '').toLowerCase()

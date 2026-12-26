@@ -1,34 +1,15 @@
 /**
- * HeritageLens — Virtual Tour: weather environment (matches the WebAR path)
- * ========================================================================
- * Gives the Virtual Tour the SAME sky / ground / rain / lightning / storm-audio
- * as the marker-AR path, so the tour's weather looks and sounds identical to
- * WebAR — day / dawn / night and the *-rain storms, procedural clouds, sun,
- * moon, twinkling stars, and thunder.
- *
- * WHY A TOUR-LOCAL COPY (not shared with ar-controller.js):
- *   The AR sky/ground/rain are built inline inside ar-controller.js `_loadTemple`
- *   and are tightly coupled to that file's quality governor and marker state.
- *   The user's hard requirement is that the tour must NOT touch or affect the
- *   WebAR path. So this module re-implements the SAME shaders/behaviour against
- *   the tour's own scene. It reads CONFIG.environment / CONFIG.quality / CONFIG.audio
- *   READ-ONLY (the single source of truth for the look), so both paths render the
- *   same weather while staying completely independent. If the shaders in
- *   ar-controller.js are ever tuned, mirror the change here.
- *
- * ISOLATION / REMOVABILITY: imports nothing from the AR path; only adds its own
- * meshes to the tour scene. Deleting this file + the `this.env` lines in
- * tour-controller.js reverts the tour to its old cheap gradient sky.
- *
- * PERFORMANCE (low- AND high-end): the procedural cloud sky is the heavy cost, so
- * this carries the SAME LOD ladder as WebAR — the tour's FPS governor calls
- * softenSky() → (lower render resolution) → cloudsOff() to hold the target frame
- * rate, and reverses it when there's headroom. On a weak GPU it settles to a
- * plain-gradient sky + crisp model (what the tour had before); on a strong one it
- * shows the full cumulus sky. Cloud detail is a live uniform (no shader recompile).
+ * The tour owns the world-space sky, street, paving, rain and storm audio.
+ * Marker AR has a separate camera and marker-relative geometry. Both paths
+ * share the sky model, photographic cloud detail and ground material.
+ * The quality governor can turn off procedural clouds independently of the
+ * single photographic sample that preserves cloud detail at low resolutions.
  */
 
 import { loadTourDependencies } from '@/ar/deps';
+import { assetUrl } from '@/utils/assetUrl';
+import { PuddleReflection } from './puddle-reflection.js';
+import { cloudUniforms, cloudDetail } from '@/utils/cloud-detail';
 import { createGroundMaterial } from '@/utils/ground-material';
 import { CONFIG, TOUR_CONFIG } from './runtime-config.js';
 // Pure sky maths (no THREE, no AR-controller coupling): real sun/moon + live weather → sky.
@@ -42,7 +23,7 @@ const { THREE } = await loadTourDependencies();
 // Tour world is in metres (temple ~12 m). The sky dome must be BIGGER than the
 // ground disc (like the AR path) yet inside the camera far plane, so both are
 // derived from TOUR_CONFIG.camera.far at build time (see _buildSky/_buildGround).
-const GROUND_TILE = 1.6;    // paving tile size in metres
+const GROUND_TILE = 1.87;    // paving tile size in metres
 const RAIN_SPREAD = 45;     // half-width of the rain box around the viewer (m)
 const RAIN_FALL_H = 35;     // vertical span drops fall through (m)
 const RAIN_DROP_LEN = 0.5;  // streak length (m)
@@ -239,6 +220,7 @@ export class TourEnvironment {
         STAR_LAYERS: this._q.singleStarLayer ? 1 : 2,
       },
       uniforms: {
+        ...cloudUniforms(THREE),
         uOctaves: { value: this._skyOctaves },
         uClouds: { value: 1.0 },
         zenith: { value: new THREE.Color() },
@@ -272,7 +254,7 @@ export class TourEnvironment {
         cirrusDrift: { value: new THREE.Vector3() },
       },
       vertexShader: `varying vec3 vP;
-        void main(){ vP = position;
+        void main(){ vP = position * 0.0025; // Keep length squared in mediump range.
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
       fragmentShader: `
         varying vec3 vP;
@@ -286,6 +268,8 @@ export class TourEnvironment {
         uniform vec3 moonDir, moonColor;
         uniform int uOctaves;
         uniform float uClouds;
+        uniform sampler2D cloudPhoto;
+        uniform bool cloudReady;
         float hash(vec2 p){
           p = fract(p * vec2(123.34, 456.21));
           p += dot(p, p + 45.32);
@@ -338,7 +322,7 @@ export class TourEnvironment {
                 if (present > 0.5) {
                   vec3 jit = vec3(hash3D(cell + 1.7), hash3D(cell + 4.3), hash3D(cell + 8.9)) - 0.5;
                   float d = length(f - jit * 0.55);
-                  float sz = 0.045 + 0.06 * fract(n * 41.3);
+                  float sz = 0.014 + 0.021 * fract(n * 41.3);
                   float pt = smoothstep(sz, 0.0, d);
                   float tw = 0.55 + 0.45 * sin(time * 2.5 + n * 60.0);
                   starSum += pt * tw * (0.45 + 0.8 * fract(n * 13.7));
@@ -351,7 +335,7 @@ export class TourEnvironment {
 
           float s = max(dot(dir, lightDir), 0.0);
           float sAng = acos(clamp(s, -1.0, 1.0));
-          float sunR = 0.028 * max(uSunSize, 0.05);
+          float sunR = 0.009 * max(uSunSize, 0.05);
           float sunCore = smoothstep(sunR, sunR * 0.55, sAng) * 4.0;
           float sunHalo = (pow(s, 512.0) * 1.8 + pow(s, 16.0) * 0.45 + pow(s, 4.0) * 0.20) * (1.0 - moon);
           col += lightCol * (sunHalo * sunBrightness);
@@ -415,14 +399,18 @@ export class TourEnvironment {
             vec3 baseShadow = mix(cloudShadowCol, cloudCol * 0.85, 1.0 - cloudShadow);
             vec3 litHighlight = cloudCol * (1.0 + rimGlow);
             cloudShade = mix(baseShadow, litHighlight, lit);
-            float horizonHaze = smoothstep(horizonFadeStart, horizonFadeEnd, dir.y);
+            float horizonHaze = smoothstep(0.005, 0.14, dir.y)
+              * (1.0 - 0.35 * smoothstep(min(horizonFadeStart, horizonFadeEnd),
+                max(horizonFadeStart, horizonFadeEnd), dir.y));
             finalAlpha = clamp(cloudMask * horizonHaze, 0.0, 1.0);
           }
+          ${cloudDetail}
           col = mix(col, cloudShade, finalAlpha);
           float sunOcclusion = mix(1.0, 0.20, finalAlpha);
           col += lightCol * (sunCore * sunBrightness * sunOcclusion) * (1.0 - moon);
           col += vec3(0.85, 0.9, 1.0) * flash;
           gl_FragColor = vec4(col, 1.0);
+          #include <colorspace_fragment>
         }`,
     });
     const far = (TOUR_CONFIG.camera && TOUR_CONFIG.camera.far) || 400;
@@ -442,7 +430,8 @@ export class TourEnvironment {
       tileSize: GROUND_TILE,
       radius: groundRadius,
       fog: true,
-      lowTier: this._tier === 'low',
+      lowTier: this.tier === 'low',
+      reflections: this.tier === 'high',
     });
 
     const ground = new THREE.Mesh(
@@ -451,11 +440,57 @@ export class TourEnvironment {
     );
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -0.02;
-    ground.receiveShadow = this._tier !== 'low';
+    ground.receiveShadow = this.tier !== 'low';
     ground.matrixAutoUpdate = false;
     ground.updateMatrix();
     this.scene.add(ground);
     this.ground = ground;
+    if (this.tier === 'high') this.mirror = new PuddleReflection(THREE);
+
+    // Beyond the walk radius. The skyline stays fixed in world space, giving
+    // parallax against the freestanding temples as the viewer walks.
+    if (TOUR_CONFIG.surroundings?.enabled && new URLSearchParams(location.search).get('surroundings') !== '0') {
+      const street = new THREE.Mesh(
+        new THREE.CylinderGeometry(56, 56, 13, 96, 1, true),
+        new THREE.MeshBasicMaterial({ side: THREE.BackSide, alphaTest: .48, toneMapped: false }),
+      );
+      // Let light through selected doorway and lattice openings at dusk.
+      // Coordinates below are pixel centres in the 2172 x 724 facade strip.
+      this.windowLight = { value: 0 };
+      street.material.onBeforeCompile = shader => {
+        if (!street.material.map) return;
+        shader.uniforms.windowLight = this.windowLight;
+        shader.fragmentShader = `uniform float windowLight;
+          float windowMask(vec2 p, vec2 centre, vec2 halfSize) {
+            vec2 d = abs(p - centre) / halfSize;
+            return 1. - smoothstep(.73, 1.12, max(d.x, d.y));
+          }
+        ` + shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+          vec2 p = vec2(fract(vMapUv.x), 1.-vMapUv.y) * vec2(2172., 724.);
+          float openings = windowMask(p, vec2(168., 310.), vec2(83., 44.))
+            + windowMask(p, vec2(486., 616.), vec2(72., 46.))
+            + windowMask(p, vec2(904., 425.), vec2(90., 43.))
+            + windowMask(p, vec2(1250., 604.), vec2(48., 54.))
+            + windowMask(p, vec2(1874., 481.), vec2(60., 42.));
+          float intensity = .51 + .32 * sin(17.1 * floor(vMapUv.x) + floor(p.x / 310.));
+          float transmission = 1. - smoothstep(.005, .076, sampledDiffuseColor.r);
+          diffuseColor.rgb += windowLight * openings * intensity * transmission * vec3(1.,.36,.07);
+        `);
+      };
+      street.position.y = 5.58;
+      street.rotation.y = .34;
+      street.visible = false;
+      this.street = street;
+      this.scene.add(street);
+      this.streetMap = new THREE.TextureLoader().load(assetUrl('/assets/textures/newar-street.webp'), map => {
+        map.colorSpace = THREE.SRGBColorSpace;
+        map.wrapS = THREE.RepeatWrapping;
+        map.repeat.x = 8;
+        street.material.map = map;
+        street.material.needsUpdate = true;
+        street.visible = ground.visible;
+      });
+    }
     this._wetness = this.rainWanted() ? 0.92 : 0.0;
   }
 
@@ -542,7 +577,7 @@ export class TourEnvironment {
       u.zenith.value.set(p.skyZenith);
       u.horizon.value.set(p.skyHorizon);
       u.lightCol.value.set(p.lightColor);
-      if (u.sunBrightness) u.sunBrightness.value = p.sunBrightness != null ? p.sunBrightness : 1.0;
+      if (u.sunBrightness) u.sunBrightness.value = (p.sunBrightness ?? 0) * (this.rainWanted() && !p.live ? .15 : 1);
       u.cloudCol.value.set(p.cloudColor);
       if (u.cloudShadowCol) u.cloudShadowCol.value.set(p.cloudShadowColor || '#829db9');
       u.coverage.value = p.cloudCoverage;
@@ -565,6 +600,16 @@ export class TourEnvironment {
       this._cloudVel = p.cloudDriftVel || DEFAULT_CLOUD_DRIFT;
       this._cirrusVel = p.cirrusDriftVel || DEFAULT_CIRRUS_DRIFT;
       if (u.uSunSize) u.uSunSize.value = sc.sunSize != null ? sc.sunSize : 1.0; // tour sun-disc size
+      if (!p.live && this.rainWanted()) {
+        const dark = mode === 'night-rain';
+        u.coverage.value = .86;
+        u.cloudCol.value.set(dark ? '#38445a' : '#bbc6cc');
+        u.cloudShadowCol.value.set(dark ? '#0c1527' : '#46596c');
+        u.cloudShadow.value = .9;
+        u.stars.value = 0;
+        u.moon.value *= .28;
+        u.zenith.value.multiplyScalar(.54);
+      }
       u.lightDir.value.set(sunDir[0], sunDir[1], sunDir[2]).normalize();
 
       // Tour-only NIGHT overrides — reposition the moon high + behind the temple
@@ -576,7 +621,7 @@ export class TourEnvironment {
         if (sc.nightMoonRadius != null) u.moonRadius.value = sc.nightMoonRadius;
         if (sc.nightMoonGlow != null) u.moonGlow.value = sc.nightMoonGlow;
         if (sc.nightStarDensity != null) u.starDensity.value = sc.nightStarDensity;
-        if (sc.nightStarIntensity != null) u.stars.value = sc.nightStarIntensity;
+        if (sc.nightStarIntensity != null && !this.rainWanted()) u.stars.value = sc.nightStarIntensity;
       }
     }
     if (this.ground?.material?.uniforms) {
@@ -588,16 +633,22 @@ export class TourEnvironment {
       g.hazeEnd.value = p.groundHazeEnd != null ? p.groundHazeEnd : 0.99;
     }
     applyPrecipUniforms(this.rain, this._rainBase, p);
+    if (this.street) {
+      const daylight = Math.min(1, Math.max(0, (p.ambientIntensity - .35) / .35));
+      this.windowLight.value = (1 - daylight) ** 2;
+      this.street.material.color.setRGB(.035, .065, .15)
+        .lerp(new THREE.Color(p.lightColor).multiplyScalar(this.rainWanted() ? .5 : .83), daylight);
+    }
     if (this.lights.ambient) {
       this.lights.ambient.intensity = p.ambientIntensity;
       this.lights.ambient.color.set(p.ambientColor);
     }
     if (this.lights.sun) {
-      this.lights.sun.intensity = p.lightIntensity;
+      this.lights.sun.intensity = p.lightIntensity * (this.rainWanted() && !p.live ? .42 : 1);
       this.lights.sun.color.set(p.lightColor);
       // Live skies light the temple from sceneLightDir (sun by day, moon / overhead fill by night).
       const ld = p.sceneLightDir || sunDir;
-      this.lights.sun.position.set(ld[0], ld[1], ld[2]).multiplyScalar(50);
+      this.lights.sun.position.set(ld[0], ld[1], ld[2]).normalize().multiplyScalar(50);
     }
     if (this.renderer && p.exposure != null) {
       this._baseExposure = p.exposure;
@@ -629,6 +680,7 @@ export class TourEnvironment {
       su.cloudDrift.value.x += cv[0] * k; su.cloudDrift.value.y += cv[1] * k; su.cloudDrift.value.z += cv[2] * k;
       su.cirrusDrift.value.x += hv[0] * k; su.cirrusDrift.value.y += hv[1] * k; su.cirrusDrift.value.z += hv[2] * k;
     }
+    if (this.street) this.street.visible = this.ground.visible && !!this.street.material.map;
     if (this._rainMat) this._rainMat.uniforms.time.value = now;
 
     // Smoothly ramp live brick courtyard wetness & expanding puddle ripples
@@ -636,7 +688,7 @@ export class TourEnvironment {
     const rainScale = rainActive ? this._rainAudioScale() : 0.0;
     const targetWet = rainActive ? Math.min(1.0, 0.62 + rainScale * 0.42) : 0.0;
     const wetRate = rainActive ? 0.45 : 0.18;
-    this._wetness = (this._wetness ?? 0) + (targetWet - (this._wetness ?? 0)) * (1 - Math.exp(-wetRate * Math.min(dt, 0.25)));
+    this._wetness += (targetWet - this._wetness) * (1 - Math.exp(-wetRate * Math.min(dt, 0.25)));
     const wu = this.ground?.material?.userData?.wetUniforms;
     if (wu) {
       wu.uWetness.value = this._wetness;
@@ -763,7 +815,12 @@ export class TourEnvironment {
       this._stoneTex.dispose();
       this._stoneTex = null;
     }
-    [this.sky, this.ground, this.rain].forEach((m) => {
+    this.mirror?.dispose();
+    this.streetMap?.dispose();
+    this.sky?.material.uniforms.cloudPhoto.value.dispose();
+    const mat = this.ground?.material;
+    for (const map of [mat?.map, mat?.normalMap, mat?.roughnessMap]) map?.dispose();
+    [this.sky, this.ground, this.rain, this.street].forEach((m) => {
       if (!m) return;
       this.scene.remove(m);
       if (m.geometry) m.geometry.dispose();

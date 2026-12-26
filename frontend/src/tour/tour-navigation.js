@@ -34,8 +34,8 @@ class LookController {
     this.el = el;
     this.opts = opts;
     this.quaternion = new THREE.Quaternion();
-    this._yaw = 0; this._pitch = 0;
-    this._targetYaw = 0; this._targetPitch = 0;
+    this._yaw = 0; this._pitch = opts.initialPitch ?? 0;
+    this._targetYaw = 0; this._targetPitch = this._pitch;
     this._tiltActive = false;
     this._deviceEuler = new THREE.Euler();
     this._deviceQuat = new THREE.Quaternion();
@@ -444,7 +444,7 @@ export class TourNavigation {
   }
 
   _buildMarkers(waypoints) {
-    const ringGeo = new THREE.RingGeometry(0.7, 1.0, 28);
+    const ringGeo = new THREE.RingGeometry(0.62, 0.72, 48);
     ringGeo.rotateX(-Math.PI / 2);
     waypoints.forEach((w, i) => {
       const mat = new THREE.MeshBasicMaterial({ color: 0xffd9a8, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
@@ -460,7 +460,7 @@ export class TourNavigation {
     let downX = 0, downY = 0, downT = 0;
     const down = (e) => { downX = e.clientX; downY = e.clientY; downT = performance.now(); };
     const up = (e) => {
-      if (this.mode !== 'waypoint') return;
+      if (this._indicatorsHidden || this.mode !== 'waypoint') return;
       const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
       if (moved > 10 || performance.now() - downT >= 400) return;
       const rect = this.el.getBoundingClientRect();
@@ -503,11 +503,16 @@ export class TourNavigation {
     return { fwd, str };
   }
 
+  showIndicators(visible) {
+    this._indicatorsHidden = !visible;
+    this._applyModeVisibility();
+  }
+
   _applyModeVisibility() {
     const walk = this.mode === 'walk';
-    this._markers.forEach((m) => { m.visible = !walk; });
+    this._markers.forEach((m) => { m.visible = !walk && !this._indicatorsHidden; });
     // Joystick shows only in walk mode when the joystick engine is active.
-    if (walk && this.walkEngine === 'joystick') this.joystick.show(); else this.joystick.hide();
+    if (walk && !this._indicatorsHidden && this.walkEngine === 'joystick') this.joystick.show(); else this.joystick.hide();
   }
 
   setMode(mode) {

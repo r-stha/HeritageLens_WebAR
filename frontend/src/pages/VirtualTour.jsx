@@ -8,7 +8,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AlertTriangle, ArrowLeft, Bird, CloudSun, Compass, Footprints, Loader2, Scan } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Bird, CloudSun, Compass, Eye, EyeOff, Footprints, Loader2, Scan } from 'lucide-react'
 
 import LoadingProgress from '@/components/ui/LoadingProgress'
 import ModeSelect from '@/components/ui/ModeSelect'
@@ -19,6 +19,7 @@ import { tourApi } from '@/services/api'
 import { setTourRuntimeConfig } from '@/tour/runtime-config'
 import { TOUR_MOVE_MODE_OPTIONS, WEATHER_MODE_OPTIONS } from '@/utils/constants'
 import { getPreference, setPreference } from '@/utils/preferences'
+import { assetUrl } from '@/utils/assetUrl'
 
 const VALID_WEATHER_MODES = WEATHER_MODE_OPTIONS.map((o) => o.value)
 const VALID_MOVE_MODES = TOUR_MOVE_MODE_OPTIONS.map((o) => o.value)
@@ -42,6 +43,7 @@ export default function VirtualTour() {
   const [waypointIndex, setWaypointIndex] = useState(0)
   const [guideTapSignal, setGuideTapSignal] = useState(0)
   const [hotspotSignal, setHotspotSignal] = useState(null)
+  const [cleanView, setCleanView] = useState(false)
   const [sfmOn, setSfmOn] = useState(false)
   const [sfmLoading, setSfmLoading] = useState(false)
   const [loadProgress, setLoadProgress] = useState({ percent: 20, label: 'Fetching Patan weather…' })
@@ -207,56 +209,72 @@ export default function VirtualTour() {
       {/* Live Weather + Navigation Mode dropdowns + Pari Guide while Tour is running */}
       {phase === 'running' && (
         <>
-          <div className="fixed top-12 left-3 sm:top-4 sm:left-4 z-30 flex flex-wrap items-center gap-2 max-w-[calc(100vw-1.5rem)]">
-            <ModeSelect
-              compact
-              label="Weather Mode"
-              value={weatherMode}
-              options={WEATHER_MODE_OPTIONS}
-              onChange={handleWeatherChange}
-              icon={CloudSun}
-            />
-            <ModeSelect
-              compact
-              label="Navigation Mode"
-              value={moveMode}
-              options={TOUR_MOVE_MODE_OPTIONS}
-              onChange={handleMoveModeChange}
-              icon={Footprints}
-            />
-            <button
-              type="button"
-              onClick={handleToggleSfm}
-              disabled={sfmLoading}
-              aria-pressed={sfmOn}
-              className={`
-                inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold
-                backdrop-blur-md border transition-all active:scale-95 cursor-pointer
-                ${sfmOn
-                  ? 'bg-brand/90 text-white border-[#ffd9a8]/70 shadow-[0_0_16px_rgba(200,114,46,0.45)]'
-                  : 'bg-[#120e0b]/75 text-[#f5efe6] border-[#ffd9a8]/30 hover:bg-[#1e160f]/90'}
-              `}
-            >
-              {sfmLoading ? (
-                <Loader2 size={13} className="animate-spin" aria-hidden="true" />
-              ) : (
-                <Scan size={13} className={sfmOn ? 'text-white' : 'text-[#ffd9a8]'} aria-hidden="true" />
-              )}
-              <span>SfM</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            aria-label={cleanView ? 'Show tour controls' : 'Hide tour controls'}
+            title={cleanView ? 'Show tour controls' : 'Hide tour controls'}
+            onClick={() => {
+              controllerRef.current?.showControls(cleanView)
+              setCleanView(!cleanView)
+            }}
+            className={`fixed top-3 z-30 rounded-full p-2 border border-[#ffd9a8]/30 bg-[#120e0b]/75
+              text-[#f5efe6] backdrop-blur-md cursor-pointer transition-opacity
+              ${cleanView ? 'right-3 opacity-30 hover:opacity-100 focus-visible:opacity-100' : 'right-20'}`}
+          >
+            {cleanView ? <Eye size={17} /> : <EyeOff size={17} />}
+          </button>
+          <div hidden={cleanView}>
+            <div className="fixed top-12 left-3 sm:top-4 sm:left-4 z-30 flex flex-wrap items-center gap-2 max-w-[calc(100vw-1.5rem)]">
+              <ModeSelect
+                compact
+                label="Weather Mode"
+                value={weatherMode}
+                options={WEATHER_MODE_OPTIONS}
+                onChange={handleWeatherChange}
+                icon={CloudSun}
+              />
+              <ModeSelect
+                compact
+                label="Navigation Mode"
+                value={moveMode}
+                options={TOUR_MOVE_MODE_OPTIONS}
+                onChange={handleMoveModeChange}
+                icon={Footprints}
+              />
+              <button
+                type="button"
+                onClick={handleToggleSfm}
+                disabled={sfmLoading}
+                aria-pressed={sfmOn}
+                className={`
+                  inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold
+                  backdrop-blur-md border transition-all active:scale-95 cursor-pointer
+                  ${sfmOn
+                    ? 'bg-brand/90 text-white border-[#ffd9a8]/70 shadow-[0_0_16px_rgba(200,114,46,0.45)]'
+                    : 'bg-[#120e0b]/75 text-[#f5efe6] border-[#ffd9a8]/30 hover:bg-[#1e160f]/90'}
+                `}
+              >
+                {sfmLoading ? (
+                  <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <Scan size={13} className={sfmOn ? 'text-white' : 'text-[#ffd9a8]'} aria-hidden="true" />
+                )}
+                <span>SfM</span>
+              </button>
+            </div>
 
-          <PigeonGuidePanel
-            controllerRef={controllerRef}
-            weatherMode={weatherMode}
-            waypointIndex={waypointIndex}
-            tapSignal={guideTapSignal}
-            hotspotSignal={hotspotSignal}
-            guideFollow={guideFollow}
-            onGuideFollowChange={handleGuideFollowChange}
-            onWeatherChange={handleWeatherChange}
-            onMoveModeChange={handleMoveModeChange}
-          />
+            <PigeonGuidePanel
+              controllerRef={controllerRef}
+              weatherMode={weatherMode}
+              waypointIndex={waypointIndex}
+              tapSignal={guideTapSignal}
+              hotspotSignal={hotspotSignal}
+              guideFollow={guideFollow}
+              onGuideFollowChange={handleGuideFollowChange}
+              onWeatherChange={handleWeatherChange}
+              onMoveModeChange={handleMoveModeChange}
+            />
+          </div>
         </>
       )}
 
@@ -266,13 +284,13 @@ export default function VirtualTour() {
           controllerRef={controllerRef}
           placement="top-right"
           canLockClouds
-          active={phase === 'running' && weatherMode === 'realtime'}
+          active={!cleanView && phase === 'running' && weatherMode === 'realtime'}
         />
       )}
 
       {/* Pre-start / loading / error overlay */}
       {phase !== 'running' && (
-        <div className="fixed inset-0 z-[55] grid place-items-center p-5 bg-[radial-gradient(120%_120%_at_50%_0%,#1c130c_0%,#0a0705_70%)]">
+        <div className="fixed inset-0 z-[55] grid place-items-center overflow-y-auto p-5 [@media(max-height:560px)]:pt-16 bg-[radial-gradient(120%_120%_at_50%_0%,#1c130c_0%,#0a0705_70%)]">
           <button
             type="button"
             onClick={handleBack}
@@ -369,6 +387,16 @@ export default function VirtualTour() {
                     </>
                   )}
                 </button>
+
+                {phase === 'ready' && (
+                  <a
+                    href={assetUrl('scan/index.html')}
+                    className="mt-3 w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-semibold text-[#ffd9a8] border border-[#ffd9a8]/25 hover:bg-white/10 transition-colors"
+                  >
+                    <Scan size={17} aria-hidden="true" />
+                    Explore 3D photo scan
+                  </a>
+                )}
 
                 {phase === 'starting' && (
                   <LoadingProgress percent={loadProgress.percent} label={loadProgress.label} className="mt-4" />

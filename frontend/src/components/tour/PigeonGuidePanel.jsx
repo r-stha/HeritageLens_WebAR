@@ -87,8 +87,8 @@ export default function PigeonGuidePanel({
 }) {
   const [brain] = useState(() => new GuideBrain())
 
-  const [bubbleVisible, setBubbleVisible] = useState(true)
-  const [dockExpanded, setDockExpanded] = useState(true)
+  const [bubbleVisible, setBubbleVisible] = useState(false)
+  const [dockExpanded, setDockExpanded] = useState(false)
   const [voiceOn, setVoiceOn] = useState(() => Boolean(getPreference('guide.voiceOn', false)))
   const [lang, setLang] = useState(() => getPreference('guide.lang', 'en', VALID_LANGS))
   const [listening, setListening] = useState(false)

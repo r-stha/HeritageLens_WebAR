@@ -173,8 +173,8 @@ export const TOUR_CONFIG = Object.freeze({
   },
 
   /* -------------------------------------------------- Living scene (tour-only) */
-  // Low-poly pigeons + people that make the square feel alive. Pigeons scatter
-  // when you walk near or tap them; people stroll and give way. Counts are
+  // Pigeons and walking visitors in the square. Pigeons scatter
+  // when you walk near or tap them. Counts are
   // tier-gated so weak phones stay smooth. Toggle each type here for testing, or
   // via the URL: ?life=0 (all off) · ?pigeons=0 · ?people=0.
   life: {
@@ -204,8 +204,8 @@ export const TOUR_CONFIG = Object.freeze({
       clips: { idle: 'idle,peck,stand,eat', walk: 'walk,ground,strut', fly: 'fly,flap,takeoff' },
     },
     people: {
-      enabled: false,
-      count: { low: 2, mid: 4, high: 7 },
+      enabled: true,
+      count: { low: 1, mid: 2, high: 3 },
       walkSpeed: 1.1,         // strolling speed (m/s)
     },
   },

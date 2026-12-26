@@ -11,13 +11,13 @@ export const TOUR_CONFIG = Object.freeze({
     templeHeight: 12,
     modelYawDeg: -90,
     fogEnabled: true,
-    nightMoonDir: [0, 0.3, -1],
-    nightMoonRadius: 0.14,
+    nightMoonDir: [0.39, 0.39, -1],
+    nightMoonRadius: 0.024,
     nightMoonGlow: 0.3,
-    nightStarDensity: 0.4,
+    nightStarDensity: 0.18,
     nightStarIntensity: 1.0,
-    dawnSunDir: [-0.2, 0.15, -1],
-    sunSize: 1.5,
+    dawnSunDir: [-0.56, 0.21, -1],
+    sunSize: 1.0,
   },
 
   camera: {
@@ -29,6 +29,7 @@ export const TOUR_CONFIG = Object.freeze({
 
   look: {
     tiltEnabled: true,
+    initialPitch: 0.16,
     dragSensitivity: 0.0032,
     pitchLimit: 1.15,
     smoothing: 0.16,
@@ -41,7 +42,7 @@ export const TOUR_CONFIG = Object.freeze({
     glideSeconds: 1.15,
     startIndex: 0,
     waypoints: [
-      { name: 'Front approach', position: [0, 0, 20] },
+      { name: 'Front approach', position: [0, 0, 17] },
       { name: 'The steps',      position: [0, 0, 11] },
       { name: 'North corner',   position: [15, 0, 13] },
       { name: 'East side',      position: [20, 0, 0] },
@@ -96,8 +97,8 @@ export const TOUR_CONFIG = Object.freeze({
       },
     },
     people: {
-      enabled: false,
-      count: { low: 2, mid: 4, high: 7 },
+      enabled: true,
+      count: { low: 1, mid: 2, high: 3 },
       walkSpeed: 1.1,
     },
   },
@@ -108,16 +109,13 @@ export const TOUR_CONFIG = Object.freeze({
     defaultSize: 8,
     defaultRotationDeg: 0,
     collisionScale: 1.0,
-    rings: [
-      {
-        count: { low: 3, mid: 5, high: 8 },
-        radius: 26,
-        startAngleDeg: 40,
-        spreadDeg: 280,
-        faceCenter: true,
-        facingOffsetDeg: 0,
-      },
+    // Asymmetric placement keeps the main sightlines clear of repeated silhouettes.
+    instances: [
+      { position: [-24, -15], size: 9, rotationDeg: 49 },
+      { position: [16, -25], size: 7.2, rotationDeg: -28 },
+      { position: [32, 8], size: 10, rotationDeg: -96 },
+      { position: [-21, 23], size: 7.6, rotationDeg: 131, detailOnly: true },
+      { position: [12, 33], size: 8.4, rotationDeg: 205, detailOnly: true },
     ],
-    instances: [],
   },
 })

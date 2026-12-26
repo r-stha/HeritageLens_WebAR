@@ -6,10 +6,13 @@
  * of instanced draw calls (e.g. 8 surrounding temples × 20 meshes = 160 draw
  * calls → collapsed to just 20 instanced draw calls with frozen matrices!).
  *
- * On `low` and `mid` tiers, distant surrounding temple materials are also
+ * On all tiers, distant surrounding temple materials are also
  * downshifted from PBR MeshStandardMaterial to fast MeshLambertMaterial.
  */
 
+import { loadVisibility, shadeRecesses, visibilityByMesh } from '@/utils/architecture';
+import { createContactShadowPlane } from '@/utils/pbr-enhancer';
+import { assetUrl } from '@/utils/assetUrl';
 import { loadTourDependencies } from '@/ar/deps';
 import { downshiftMaterialForLowTier, loadCachedGLTF } from './model-cache.js';
 
@@ -26,6 +29,7 @@ export class TourSurroundings {
     this._instancedMeshes = [];  // GPU InstancedMesh objects added to scene
     this._disposableGeos = [];
     this._disposableMats = [];
+    this._shadowMaps = [];
     this._protos = new Map();
   }
 
@@ -40,7 +44,7 @@ export class TourSurroundings {
 
   async spawn() {
     const manual = Array.isArray(this.cfg.instances) ? this.cfg.instances : [];
-    const list = [...this._expandRings(), ...manual];
+    const list = [...this._expandRings(), ...manual.filter(item => this.tier !== 'low' || !item.detailOnly)];
     if (!list.length) return;
 
     // Group placements by model URL so each unique model becomes ONE instanced batch
@@ -54,13 +58,22 @@ export class TourSurroundings {
     }
 
     const dummy = new THREE.Object3D();
-    const downshiftMat = this.tier !== 'high'; // distant background temples don't need full PBR on low/mid
+    const brick = new THREE.TextureLoader().load(assetUrl('/assets/textures/brick-color.webp'));
+    brick.wrapS = brick.wrapT = THREE.RepeatWrapping;
+    brick.colorSpace = THREE.SRGBColorSpace;
+    brick.repeat.set(16, 16);
+    this._brick = brick;
 
     for (const [path, placements] of byModel.entries()) {
       try {
         const proto = await this._proto(path);
         const count = placements.length;
         const matrices = [];
+        const footprint = createContactShadowPlane(THREE, 1.7, 1.7, .82);
+        const shadows = new THREE.InstancedMesh(footprint.geometry, footprint.material, count);
+        this._disposableGeos.push(footprint.geometry);
+        this._disposableMats.push(footprint.material);
+        this._shadowMaps.push(footprint.material.map);
 
         for (const inst of placements) {
           const size = inst.size != null
@@ -78,14 +91,30 @@ export class TourSurroundings {
           dummy.updateMatrix();
           matrices.push(dummy.matrix.clone());
 
+          dummy.position.y = -.012;
+          dummy.rotation.set(-Math.PI / 2, yaw * DEG, 0, 'YXZ');
+          dummy.scale.setScalar(size);
+          dummy.updateMatrix();
+          shadows.setMatrixAt(matrices.length - 1, dummy.matrix);
+          dummy.rotation.set(0, 0, 0);
           const radius = 0.5 * proto.footprint * scale * (this.cfg.collisionScale || 1.0);
           this.instances.push({ x, z, radius });
         }
 
+        this.scene.add(shadows);
+        this._instancedMeshes.push(shadows);
+
         // Build ONE GPU InstancedMesh per sub-mesh in the prototype
         const worldMat = new THREE.Matrix4();
         for (const part of proto.parts) {
-          const mat = downshiftMat ? downshiftMaterialForLowTier(THREE, part.material) : part.material;
+          const mat = downshiftMaterialForLowTier(THREE, part.material);
+          if (part.geometry.attributes.skyView) shadeRecesses(mat);
+          // The secondary GLB has only flat RGB swatches. Its white plaster
+          // and saturated red roof need the same fired-clay grain as the plaza.
+          if (/^Material\.(010|012|017|079|003|080)$/.test(mat.name)) {
+            mat.map = brick;
+            mat.color.setScalar(mat.name === 'Material.010' ? 1.6 : .92);
+          }
           if (mat !== part.material) this._disposableMats.push(mat);
 
           const instMesh = new THREE.InstancedMesh(part.geometry, mat, count);
@@ -147,7 +176,8 @@ export class TourSurroundings {
 
   async _proto(path) {
     if (this._protos.has(path)) return this._protos.get(path);
-    const gltf = await loadCachedGLTF(GLTFLoader, path);
+    const [gltf, bytes] = await Promise.all([loadCachedGLTF(GLTFLoader, path), loadVisibility(path)]);
+    const skyView = visibilityByMesh(gltf.scene, bytes);
     const scene = gltf.scene;
     scene.updateMatrixWorld(true);
 
@@ -160,8 +190,14 @@ export class TourSurroundings {
     const parts = [];
     scene.traverse((o) => {
       if (!o.isMesh || !o.geometry || Array.isArray(o.material)) return;
+      let geometry = o.geometry;
+      if (skyView.has(o)) {
+        geometry = geometry.clone();
+        geometry.setAttribute('skyView', new THREE.BufferAttribute(skyView.get(o), 1, true));
+        this._disposableGeos.push(geometry);
+      }
       parts.push({
-        geometry: o.geometry,
+        geometry,
         material: o.material,
         localMatrix: o.matrixWorld.clone(),
       });
@@ -189,6 +225,8 @@ export class TourSurroundings {
     this._disposableGeos = [];
     this._disposableMats = [];
     this.instances = [];
+    this._brick?.dispose();
+    this._shadowMaps.forEach(map => map.dispose());
     this._protos.clear();
   }
 }

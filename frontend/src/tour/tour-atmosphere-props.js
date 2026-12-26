@@ -10,6 +10,7 @@
  */
 
 import { getProceduralMaterialSet, createContactShadowPlane } from '@/utils/pbr-enhancer';
+import { createDiyoFire } from './diyo-fire';
 
 export class TourAtmosphereProps {
   constructor(THREE, scene, camera, domEl, { templeGroup, templeBox, audioCtx, lowTier = false, onRing } = {}) {
@@ -34,7 +35,6 @@ export class TourAtmosphereProps {
     this._bellSwingPhase = 0;
     this._clapperPhase = 0;
     this._disposables = [];
-    this._dummy = new THREE.Object3D();
     this._raycaster = new THREE.Raycaster();
     this._ndc = new THREE.Vector2();
     this._hitMeshes = [];
@@ -63,19 +63,19 @@ export class TourAtmosphereProps {
     const minY = templeBox.min.y;
     const maxY = templeBox.max.y;
 
-    // Candidate (x, z, startY) positions along front stairs, plinth perimeter & 1st terrace
+    // Candidate (x, z, startY, optional lamp scale) positions along front stairs, plinth perimeter & 1st terrace
     const candidates = [
       // Front entrance balustrade steps & parapet ledges (left & right ascending pairs)
-      [-1.32, center.z + halfW * 0.68, minY + size.y * 0.42],
-      [1.32, center.z + halfW * 0.68, minY + size.y * 0.42],
+      [-.82, center.z + 3.85, minY + 1.05, .58],
+      [.82, center.z + 3.85, minY + 1.05, .58],
       [-1.32, center.z + halfW * 0.56, minY + size.y * 0.42],
       [1.32, center.z + halfW * 0.56, minY + size.y * 0.42],
-      [-1.32, center.z + halfW * 0.44, minY + size.y * 0.42],
-      [1.32, center.z + halfW * 0.44, minY + size.y * 0.42],
+      [-1.32, center.z + halfW * 0.412, minY + size.y * 0.42],
+      [1.32, center.z + halfW * 0.412, minY + size.y * 0.42],
 
       // Flanking Garuda pillar & outer front plinth edge (unobstructed!)
-      [-0.65, center.z + halfW * 0.88, minY + size.y * 0.30],
-      [0.65, center.z + halfW * 0.88, minY + size.y * 0.30],
+      [-0.53, center.z + halfW * 0.88, minY + size.y * 0.30, .49],
+      [0.53, center.z + halfW * 0.88, minY + size.y * 0.30, .49],
       [-2.15, center.z + halfW * 0.78, minY + size.y * 0.32],
       [2.15, center.z + halfW * 0.78, minY + size.y * 0.32],
       [-3.55, center.z + halfW * 0.78, minY + size.y * 0.32],
@@ -98,8 +98,11 @@ export class TourAtmosphereProps {
       [1.7, center.z + halfW * 0.50, minY + size.y * 0.52],
       [3.1, center.z + halfW * 0.50, minY + size.y * 0.52],
       [-2.1, center.z + halfW * 0.35, minY + size.y * 0.68],
-      [0.0, center.z + halfW * 0.35, minY + size.y * 0.68],
+      [0.0, center.z + halfW * 0.35, minY + size.y * 0.68, .72],
       [2.1, center.z + halfW * 0.35, minY + size.y * 0.68],
+      // Small offering lamps in the clear strip in front of the upper paws.
+      [-.81, center.z + 2.472, minY + 2.22, .21],
+      [.81, center.z + 2.472, minY + 2.22, .21],
     ];
 
     templeGroup.updateMatrixWorld(true);
@@ -108,14 +111,17 @@ export class TourAtmosphereProps {
     const rc = new THREE.Raycaster();
     const down = new THREE.Vector3(0, -1, 0);
 
-    for (const [cx, cz, startY] of candidates) {
+    for (const [cx, cz, startY, scale = 1] of candidates) {
       rc.set(new THREE.Vector3(cx, Math.min(maxY - 0.5, startY), cz), down);
       const hits = rc.intersectObject(templeGroup, true);
       if (hits.length > 0) {
         const hit = hits[0];
         if (hit.point.y >= minY + 0.08 && hit.point.y <= minY + size.y * 0.72) {
+          // Terrace and side candidates can land on the very same ledge.
+          if (this._diyoSpots.some(d => d.pos.distanceToSquared(hit.point) < .27 ** 2)) continue;
           this._diyoSpots.push({
-            pos: new THREE.Vector3(hit.point.x, hit.point.y + 0.012, hit.point.z),
+            pos: new THREE.Vector3(hit.point.x, hit.point.y + 0.001, hit.point.z),
+            scale,
             phase: Math.random() * Math.PI * 2,
             speed: 5.5 + Math.random() * 4.2,
           });
@@ -129,71 +135,72 @@ export class TourAtmosphereProps {
     // 1. Terracotta clay diyo saucers (single InstancedMesh draw call)
     const profile = [
       new THREE.Vector2(0.0, 0.0),
-      new THREE.Vector2(0.085, 0.0),
-      new THREE.Vector2(0.135, 0.048),
-      new THREE.Vector2(0.122, 0.056),
+      new THREE.Vector2(0.071, 0.0),
+      new THREE.Vector2(0.087, 0.005),
+      new THREE.Vector2(0.114, 0.022),
+      new THREE.Vector2(0.134, 0.048),
+      new THREE.Vector2(0.134, 0.054),
+      new THREE.Vector2(0.130, 0.058),
+      new THREE.Vector2(0.123, 0.057),
+      new THREE.Vector2(0.101, 0.037),
       new THREE.Vector2(0.072, 0.020),
       new THREE.Vector2(0.0, 0.018),
     ];
-    const bowlGeo = this._track(new THREE.LatheGeometry(profile, 12));
+    const bowlGeo = this._track(new THREE.LatheGeometry(profile, this.lowTier ? 20 : 40));
+    const grain = getProceduralMaterialSet(THREE, 'stone');
     const bowlMat = this._track(new THREE.MeshStandardMaterial({
-      color: 0xa44d2b,
+      color: 0xb56038,
+      map: this.lowTier ? null : grain.map,
+      normalMap: this.lowTier ? null : grain.normalMap,
+      normalScale: new THREE.Vector2(.16, .16),
+      emissiveMap: this.lowTier ? null : grain.map,
       roughness: 0.88,
       metalness: 0.02,
-      emissive: new THREE.Color(0x6b2806),
+      emissive: new THREE.Color(0xff6820),
       emissiveIntensity: 0.0,
     }));
+    // A hot inner lip grades into unlit clay on the underside.
+    bowlMat.onBeforeCompile = shader => {
+      shader.vertexShader = 'attribute vec4 motion; varying float wickLight;\n' + shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        wickLight = motion.w * (.018 + smoothstep(.024, .059, position.y) * (.09 + .86 * max(normal.y, 0.)));`,
+      );
+      shader.fragmentShader = 'varying float wickLight;\n' + shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        '#include <emissivemap_fragment>\n totalEmissiveRadiance *= wickLight;',
+      );
+    };
     this._bowlMat = bowlMat;
 
-    const bowls = new THREE.InstancedMesh(bowlGeo, bowlMat, this._diyoSpots.length);
+    const bowls = this._track(new THREE.InstancedMesh(bowlGeo, bowlMat, this._diyoSpots.length));
     bowls.frustumCulled = false;
-    const dummy = this._dummy;
+    const dummy = new THREE.Object3D();
     this._diyoSpots.forEach((d, idx) => {
       dummy.position.copy(d.pos);
       dummy.rotation.set(0, d.phase, 0);
-      dummy.scale.setScalar(1);
+      dummy.scale.setScalar(d.scale);
       dummy.updateMatrix();
       bowls.setMatrixAt(idx, dummy.matrix);
     });
     bowls.instanceMatrix.needsUpdate = true;
     this.group.add(bowls);
 
-    // 2. Luminous 3D golden flame-drop cores (guaranteed 360° visibility inside every bowl)
-    const flameGeo = this._track(new THREE.SphereGeometry(0.058, 10, 8));
-    flameGeo.scale(0.85, 2.35, 0.85);
-    const flameMat = this._track(new THREE.MeshBasicMaterial({
-      color: 0xffdf7a,
-      transparent: true,
-      opacity: 0.96,
-      fog: false,
-    }));
-    this._flameMat = flameMat;
-    this._flames = new THREE.InstancedMesh(flameGeo, flameMat, this._diyoSpots.length);
-    this._flames.frustumCulled = false;
-    this._flames.renderOrder = 8;
-    this._diyoSpots.forEach((d, idx) => {
-      dummy.position.set(d.pos.x, d.pos.y + 0.11, d.pos.z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.setScalar(1);
-      dummy.updateMatrix();
-      this._flames.setMatrixAt(idx, dummy.matrix);
-    });
-    this._flames.instanceMatrix.needsUpdate = true;
-    this._flames.visible = false;
-    this.group.add(this._flames);
+    this._updateFire = createDiyoFire(
+      THREE, this.group, templeGroup, this._diyoSpots, bowlGeo, this.lowTier, obj => this._track(obj),
+    );
     console.info(`[tour/props] placed ${this._diyoSpots.length} raycast-seated diyo oil lamps`);
 
-    // 3. Warm golden point light pools near steps & front plinth (mid/high only)
+    // A single warm light on low tier keeps the entrance legible after sunset.
+    const stepLight = new THREE.PointLight(0xff9c34, 0, 18, 1.45);
+    stepLight.position.set(0, minY + 1.6, center.z + halfW * 0.62);
+    this.group.add(stepLight);
+    this._diyoLights.push({ light: stepLight, baseIntensity: 7.2 });
     if (!this.lowTier) {
-      const stepLight = new THREE.PointLight(0xff9c34, 0, 18, 1.45);
-      stepLight.position.set(0, minY + 1.6, center.z + halfW * 0.62);
       const porchLight = new THREE.PointLight(0xff8e24, 0, 20, 1.45);
       porchLight.position.set(0, minY + 3.8, center.z + halfW * 0.36);
-      this.group.add(stepLight, porchLight);
-      this._diyoLights.push(
-        { light: stepLight, baseIntensity: 7.5, phase: 0.4 },
-        { light: porchLight, baseIntensity: 5.5, phase: 2.1 },
-      );
+      this.group.add(porchLight);
+      this._diyoLights.push({ light: porchLight, baseIntensity: 5.2 });
     }
   }
 
@@ -426,47 +433,22 @@ export class TourAtmosphereProps {
 
   setVisible(v) {
     this.group.visible = !!v;
+    if (!v) this._updateFire?.(0, 0);
   }
 
-  update(dt, t, nightFactor = 0) {
+  update(dt, t, nightFactor = 0, life, guide) {
     if (!this.group.visible) return;
 
     // 1. Evening diyo lamp glow + organic individual flame flicker
     const targetGlow = Math.max(0, Math.min(1, nightFactor));
     this._diyoGlow += (targetGlow - this._diyoGlow) * (1 - Math.exp(-6.0 * Math.min(dt, 0.2)));
 
-    if (this._flames && this._diyoSpots.length) {
-      const lit = this._diyoGlow > 0.015;
-      this._flames.visible = lit;
-      this._flameMat.opacity = Math.min(0.95, this._diyoGlow * 0.96);
-      this._bowlMat.emissiveIntensity = this._diyoGlow * 0.42;
-
-      if (lit) {
-        const dummy = this._dummy;
-        for (let i = 0; i < this._diyoSpots.length; i++) {
-          const d = this._diyoSpots[i];
-          const f1 = Math.sin(t * d.speed + d.phase);
-          const f2 = Math.sin(t * (d.speed * 1.73) + d.phase * 2.1);
-          const flicker = 0.88 + 0.14 * f1 + 0.06 * f2;
-          const swayX = Math.sin(t * 4.2 + d.phase) * 0.012;
-          const tiltZ = Math.sin(t * 5.0 + d.phase) * 0.12;
-
-          dummy.position.set(d.pos.x + swayX, d.pos.y + 0.105, d.pos.z);
-          dummy.rotation.set(0, 0, tiltZ);
-          dummy.scale.set(
-            (0.88 + 0.14 * f1) * this._diyoGlow,
-            flicker * this._diyoGlow,
-            (0.88 + 0.14 * f1) * this._diyoGlow,
-          );
-          dummy.updateMatrix();
-          this._flames.setMatrixAt(i, dummy.matrix);
-        }
-        this._flames.instanceMatrix.needsUpdate = true;
-      }
-
+    if (this._updateFire) {
+      const power = this._updateFire(t, this._diyoGlow, life, guide);
+      this._bowlMat.emissiveIntensity = this._diyoGlow * (this.lowTier ? .32 : .53);
       for (const dl of this._diyoLights) {
-        const pulse = 0.90 + 0.10 * Math.sin(t * 9.5 + dl.phase) + 0.05 * Math.sin(t * 15.2);
-        dl.light.intensity = dl.baseIntensity * this._diyoGlow * pulse;
+        // Broad indirect fill follows the average rather than flashing the whole facade.
+        dl.light.intensity = dl.baseIntensity * this._diyoGlow * power;
       }
     }
 

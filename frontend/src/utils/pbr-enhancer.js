@@ -392,12 +392,8 @@ export function enhanceTempleMaterials(THREE, root, { lowTier = false, maxAnisot
       if (!mat.map) {
         const archetype = isGilt ? 'gilt' : isBronze ? 'bronze' : isTimber ? 'timber' : 'stone';
         const proc = getProceduralMaterialSet(THREE, archetype);
-        if (isGilt || isBronze || !mat.color || (mat.color.r + mat.color.g + mat.color.b) < 0.25) {
-          mat.map = proc.map;
-        } else {
-          // Tint stone/timber while keeping original material hue
-          mat.map = proc.map;
-        }
+        mat.map = proc.map;
+        if (isGilt || isBronze || isTimber) mat.color.setScalar(1);
         if (!mat.normalMap) mat.normalMap = proc.normalMap;
         if (!mat.roughnessMap) mat.roughnessMap = proc.roughnessMap;
       }
@@ -405,7 +401,7 @@ export function enhanceTempleMaterials(THREE, root, { lowTier = false, maxAnisot
       // 2. Textured stone / carved reliefs / photo beams -> Sobel normal + micro roughness
       if (mat.map && (!mat.normalMap || !mat.roughnessMap)) {
         const derived = deriveMapsFromDiffuseTexture(THREE, mat.map, {
-          strength: isRelief ? 3.2 : 2.35,
+          strength: isRelief ? 1.1 : 0.68,
           roughMin: isGilt ? 0.22 : isBronze ? 0.30 : isRelief ? 0.62 : 0.68,
           roughMax: isGilt ? 0.48 : isBronze ? 0.62 : 0.96,
         });
@@ -418,17 +414,17 @@ export function enhanceTempleMaterials(THREE, root, { lowTier = false, maxAnisot
       // 3. Calibrate physical metal/roughness/normal response so stone & gold never look plastic
       if (isGilt) {
         mat.metalness = 0.92;
-        mat.roughness = 0.34;
+        mat.roughness = 0.9;
         mat.envMapIntensity = 1.65;
         if (mat.normalScale) mat.normalScale.set(0.85, 0.85);
       } else if (isBronze) {
         mat.metalness = 0.80;
-        mat.roughness = 0.42;
+        mat.roughness = 0.92;
         mat.envMapIntensity = 1.40;
         if (mat.normalScale) mat.normalScale.set(1.05, 1.05);
       } else {
         if (mat.normalScale) {
-          mat.normalScale.set(isRelief ? 1.42 : 1.18, isRelief ? 1.42 : 1.18);
+          mat.normalScale.set(isRelief ? 0.85 : 0.72, isRelief ? 0.85 : 0.72);
         }
         // Lower chalky flat 1.0 roughness when modulated by roughnessMap so grazing sunlight catches stone bevels
         if (mat.roughnessMap) {

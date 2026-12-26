@@ -16,6 +16,10 @@ const ATTRIBUTIONS = [
   { name: 'Open-Meteo API', license: 'CC-BY-4.0', origin: 'open-meteo.com' },
   { name: 'Pigeon 3D Model (Pari)', license: 'CC-BY-4.0', origin: 'Sketchfab / glTF 2.0' },
   { name: 'Ambient & Weather Audio', license: 'BBC RemArc', origin: 'BBC Sound Effects (Non-Commercial / Educational)' },
+  { name: 'Visitor base models and walking animations', license: 'CC0', origin: 'Grab3D' },
+  { name: 'Brick Floor 02', license: 'CC0', origin: 'Charlotte Baglioni, Poly Haven' },
+  { name: 'Kloofendal 48d Partly Cloudy', license: 'CC0', origin: 'Greg Zaal and Jarod Guest, Poly Haven' },
+  { name: 'Distant street backdrop', license: 'Illustration', origin: 'AI-generated interpretation of Newar architecture' },
   { name: 'Patan Durbar Square Corpus', license: 'Public Domain', origin: 'UNESCO / DOA Nepal' },
 ]
 

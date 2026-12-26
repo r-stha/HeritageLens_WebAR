@@ -22,7 +22,9 @@
 
 import { loadTourDependencies } from '@/ar/deps';
 
-const { THREE, GLTFLoader, RoomEnvironment } = await loadTourDependencies();
+import { courtyardLight, loadVisibility } from '@/utils/architecture';
+
+const { THREE, GLTFLoader } = await loadTourDependencies();
 
 import { CONFIG, TOUR_CONFIG } from './runtime-config.js';
 import { TourNavigation } from './tour-navigation.js';
@@ -124,10 +126,11 @@ export class TourController {
       this.scene, this.renderer, this._tier,
       { ambient: this.ambient, sun: this.sun }, this.audio,
     );
-    this.env.build();
+
     // Keep the distance fog in step with the sky (colour from the horizon; in the
     // live sky, haze/mist also pulls the far plane in).
     this.env.onLook = (p) => this._syncFog(p);
+    this.env.build();
     this._sky = this.env.sky;       // kept for tour-ar.js (hides sky/ground in AR walk)
     this._ground = this.env.ground;
     if (this.scene.fog) {
@@ -224,6 +227,11 @@ export class TourController {
       this.surroundings.spawn();
     }
 
+    this._propMats = new Set();
+    this.atmosphere.group.traverse(o => {
+      if (o.material?.isMeshStandardMaterial) this._propMats.add(o.material);
+    });
+    this._syncFog(this.env.resolvePreset());
     this._buildUI();
     this._onResize = () => this._resize();
     window.addEventListener('resize', this._onResize);
@@ -274,7 +282,7 @@ export class TourController {
 
   /** Must run inside the launch tap so audio + iOS motion sensors can unlock. */
   async unlockAudio() {
-    if (this.audio) { try { await this.audio.resume(); this.audio.unmute(); } catch (_) {} }
+    if (this.audio) { try { await this.audio.resume(); this.audio.unmute(); } catch { /* Audio is optional. */ } }
     if (this.pigeonAudio) {
       if (this.audio?.ctx) this.pigeonAudio.setContext(this.audio.ctx);
       await this.pigeonAudio.unlock();
@@ -399,9 +407,8 @@ export class TourController {
 
     // Skip expensive PMREM environment cubemap on low-end GPUs (replaced by richer hemisphere fill)
     if (this._tier !== 'low') {
-      const pmrem = new THREE.PMREMGenerator(this.renderer);
-      this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      pmrem.dispose();
+      this._lightProbe = courtyardLight(THREE, this.renderer);
+      this.scene.environment = this._lightProbe.texture;
     }
   }
 
@@ -432,6 +439,7 @@ export class TourController {
 
   async _loadTemple() {
     this._reportProgress(26, 'Loading Krishna Mandir…');
+    const visibility = loadVisibility(CONFIG.assets.model);
     const gltf = await loadCachedGLTF(GLTFLoader, CONFIG.assets.model, (ratio) => {
       this._reportProgress(26 + ratio * 46, 'Loading Krishna Mandir…');
     });
@@ -439,7 +447,7 @@ export class TourController {
     const { group: batched, originalDraws, batchedDraws } = buildBatchedStaticGroup(
       THREE,
       gltf.scene,
-      { lowTier: this._tier === 'low', enableShadows: this._tier !== 'low' },
+      { lowTier: this._tier === 'low', visibility: await visibility, enableShadows: this._tier !== 'low' },
     );
 
     const box = new THREE.Box3().setFromObject(batched);
@@ -503,19 +511,23 @@ export class TourController {
       if (p.skyHorizon) fog.color.set(p.skyHorizon);
       const haze = (p.live && p.live.haze) || 0;
       const groundRadius = ((TOUR_CONFIG.camera && TOUR_CONFIG.camera.far) || 400) * 0.4;
-      const near = 48;
-      const baseFar = groundRadius * 0.96;
-      fog.near = Math.max(18, near * (1 - 0.55 * haze));
+      const near = 12;
+      const baseFar = groundRadius * (this.env.rainWanted() ? .55 : .74);
+      fog.near = Math.max(5, near * (1 - 0.55 * haze));
       fog.far = Math.max(fog.near + 20, baseFar * (1 - 0.72 * haze));
     }
-    // Modulate PBR IBL intensity & shadow casting by sun/moon elevation
-    if (this.scene && 'environmentIntensity' in this.scene && p) {
-      const sunB = p.sunBrightness != null ? p.sunBrightness : (this.env?.isNight?.() ? 0.15 : 1.0);
-      this.scene.environmentIntensity = 0.24 + 0.68 * Math.max(0, Math.min(1, sunB));
+    // Three r160 exposes environment intensity on each material.
+    if (!p) return;
+    const daylight = THREE.MathUtils.clamp((p.ambientIntensity - .35) / .35, 0, 1);
+    const strength = .21 + daylight * (this.env.rainWanted() ? .53 : .72);
+    for (const mat of [...(this._templeMats || []), this.env.ground?.material, ...(this._propMats || [])]) {
+      if (!mat?.isMeshStandardMaterial) continue;
+      mat.userData.probeScale ??= mat.envMapIntensity;
+      mat.envMapIntensity = mat.userData.probeScale * strength;
     }
-    if (this.sun && this._tier !== 'low' && p) {
-      const ld = p.sceneLightDir || p.lightDir;
-      this.sun.castShadow = !ld || ld[1] > 0.08;
+    this.hemi.intensity = (.38 + daylight * .36) * (this._tier === 'low' ? 2.5 : 1);
+    if (this.sun && this._tier !== 'low') {
+      this.sun.castShadow = this.sun.position.y > 3 && this.sun.intensity > .12;
     }
   }
 
@@ -646,6 +658,15 @@ export class TourController {
     this._exit = exit;
   }
 
+  showControls(visible) {
+    for (const element of [this._bar, this._badge, this._exit]) {
+      element.style.display = visible ? '' : 'none';
+    }
+    this.nav.showIndicators(visible);
+    this.guide?.setVisible(visible);
+    this.hotspots?.setVisible(visible);
+  }
+
   _refreshBadge() {
     if (!this._badge) return;
     const next = this.nav.currentName();
@@ -695,7 +716,7 @@ export class TourController {
         : (mode === 'dawn' || mode === 'dawn-rain') ? 0.58
         : this._timelapse ? Math.max(0, Math.min(1, 1 - ((this.env._livePreset?.sunBrightness ?? 1) * 1.45)))
         : 0.0;
-      this.atmosphere.update(dt, performance.now() * 0.001, nightFactor);
+      this.atmosphere.update(dt, performance.now() * 0.001, nightFactor, this.life, this.guide);
     }
     if (this._sfmPoints) this._updateSfmTransition(dt);
 
@@ -722,6 +743,7 @@ export class TourController {
 
     this._governFps();
     if (this._hudOn) this._updateHud();
+    this.env?.mirror?.update(this.renderer, this.scene, this.camera, this.env, performance.now() * .001);
     this.renderer.render(this.scene, this.camera);
     this.evalTelemetry?.record(dt, {
       drawCalls: this.renderer.info.render.calls,
@@ -1303,13 +1325,15 @@ export class TourController {
     if (this.pigeonAudio) this.pigeonAudio.dispose();
     if (this.surroundings) this.surroundings.dispose(); // [SURROUNDINGS]
     if (this.env) this.env.dispose();                   // [WEATHER]
-    if (this.audio) { try { this.audio.dispose(); } catch (_) {} }
+    if (this.audio) { try { this.audio.dispose(); } catch { /* Continue releasing scene resources. */ } }
     [this._badge, this._bar, this._exit, this._styleEl, this._hud].forEach((el) => el && el.remove());
     this.scene && this.scene.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
       if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose());
     });
     if (this.renderer) {
+      this._lightProbe?.dispose();
+      this.sun?.shadow.dispose();
       this.renderer.dispose();
       this.renderer.domElement.remove();
     }

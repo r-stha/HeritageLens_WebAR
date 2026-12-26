@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Krishna Mandir · 3D photo scan</title>
+<link rel="icon" href="data:,">
+<style>
+:root {color-scheme:dark; font:15px system-ui,sans-serif; color:#fff8f0; background:#191a1b; --gold:#f2c290}
+* {box-sizing:border-box}
+body {margin:0; overflow:hidden; background:radial-gradient(ellipse at 50% 47%, #514e4a, #2a2929 65%, #171717)}
+canvas {width:100vw; height:100dvh; display:block; touch-action:none; cursor:grab; outline-offset:-3px}
+canvas:active {cursor:grabbing}
+button,a {cursor:pointer; text-decoration:none; border:none; color:inherit; background:transparent; border-radius:30px; display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:40px; min-width:40px; padding:0 13px; font:500 13px system-ui,sans-serif}
+button:hover,a:hover {background:#ffffff18}
+button[aria-pressed=true] {color:#24170d;background:var(--gold)}
+:focus-visible {outline:2px solid var(--gold);outline-offset:2px}
+svg {width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+header {position:absolute; top:max(26px,env(safe-area-inset-top));left:30px;pointer-events:none;text-shadow:0 2px 8px #0007}
+h1 {font:400 clamp(26px,3.2vw,48px)/1.25 Georgia,serif;letter-spacing:-.035em;margin:5px 0}
+small {font-size:10px;letter-spacing:.22em;color:var(--gold);font-weight:650}
+p {margin:0;color:#e4dfd8;font-size:13px}
+.glass {background:#191817dc; border:1px solid #ffffff26; border-radius:32px;box-shadow:0 5px 19px #0002;backdrop-filter:blur(14px)}
+#back {position:absolute;top:max(24px,env(safe-area-inset-top));right:26px}
+#zoom {position:absolute;right:24px;top:50%;transform:translateY(-50%);display:grid;gap:3px;padding:4px}
+#zoom button {padding:0}
+footer {position:absolute; bottom:max(22px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);text-align:center;white-space:nowrap}
+nav {display:flex;align-items:center;gap:2px;padding:4px;margin:12px auto 0;width:fit-content}
+nav button:first-child {color:var(--gold);padding:0 11px;margin-right:4px}
+nav button[aria-pressed=true]:first-child {color:#24170d}
+#tip {color:#fff9edc9;font-size:12px;text-shadow:0 1px 4px #000}
+#status {position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;width:min(320px,92vw)}
+[hidden] {display:none!important}
+@media(max-width:660px) {
+ header {left:16px;top:max(18px,env(safe-area-inset-top))}
+ #back {right:12px;top:max(19px,env(safe-area-inset-top))}
+ #zoom {right:12px;top:auto;bottom:104px;display:flex;transform:none}
+ nav button {font-size:12px;padding:0 9px}
+ nav {gap:0}
+ p {font-size:12px}
+}
+@media(max-width:470px) {
+ nav button {font-size:11px;padding:0 6px}
+ nav button:first-child {margin:0;padding:0 6px}
+}
+@media(max-width:365px) {
+ nav {display:grid;grid-template-columns:42px repeat(3,1fr);border-radius:24px}
+ nav button:first-child {grid-row:span 2}
+ #zoom {bottom:145px}
+}
+@media(max-height:520px) {#tip, header p, header small {display:none} header {top:10px;left:15px} footer {bottom:10px} #back {top:10px}}
+</style>
+</head>
+<body>
+<canvas tabindex="0" aria-label="Krishna Mandir in 3D. Drag or use arrow keys to orbit and tilt. Use the wheel or plus and minus keys to zoom."></canvas>
+<header>
+  <small>PATAN &nbsp; / &nbsp; NEPAL</small>
+  <h1>Krishna Mandir</h1>
+  <p>3D scan from 203 photographs</p>
+</header>
+<a class="glass" id="back" href="../tour/krishna-mandir"><svg viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg>Virtual tour</a>
+<div id="status" role="status">Loading the 3D scan…</div>
+<div id="zoom" class="glass" hidden>
+  <button aria-label="Zoom in" title="Zoom in" id="in"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+  <button aria-label="Zoom out" title="Zoom out" id="out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+  <button aria-label="Reset view" title="Reset view" id="reset"><svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/></svg></button>
+</div>
+<footer hidden>
+  <div id="tip">Drag to orbit &nbsp; · &nbsp; Pinch or scroll to zoom</div>
+  <nav class="glass" aria-label="Scan views">
+    <button id="spin" aria-label="Auto rotate" title="Auto rotate" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M17 8c3 1 5 2.4 5 4 0 2.8-4.5 5-10 5S2 14.8 2 12s4.5-5 10-5m-3-3 3 3-3 3M12 15v5"/></svg></button>
+    <button data-view="all" aria-pressed="true">Overview</button>
+    <button data-view="plinth" aria-pressed="false">Base</button>
+    <button data-view="steps" aria-pressed="false">Steps</button>
+    <button data-view="base" aria-pressed="false">Colonnade</button>
+    <button data-view="roof" aria-pressed="false">Roof</button>
+    <button data-view="spire" aria-pressed="false">Spire</button>
+  </nav>
+</footer>
+<script type="module" src="./viewer.js"></script>
+</body>
+</html>

@@ -64,7 +64,7 @@ const walk = (dir) => {
     if (entry.isDirectory()) { walk(full); continue }
     if (!GZ_EXT.has(path.extname(entry.name).toLowerCase())) continue
     const raw = fs.readFileSync(full)
-    if (raw.length < 100 * 1024) continue
+    if (raw.length < 100 * 1024 && !full.endsWith('.ao.bin')) continue
     const gz = zlib.gzipSync(raw, { level: 9 })
     if (gz.length < raw.length * 0.9) {
       fs.writeFileSync(`${full}.gz`, gz)

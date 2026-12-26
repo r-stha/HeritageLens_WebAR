@@ -1,10 +1,10 @@
 /**
  * HeritageLens — Virtual Tour: living scene (pigeons + people)
  * ===========================================================
- * Adds animated PIGEONS and low-poly PEOPLE to the tour so the square feels alive.
+ * Adds animated pigeons and visitors to the tour.
  * Pigeons wander, peck, look around, take off in startled waves when you walk
  * near or tap them, circle/glide overhead with flapping wings, and swoop down
- * smoothly to land; people stroll and give way.
+ * smoothly to land. Visitors follow routes on the terrace and in the square.
  *
  * PIGEONS — real 3D model, populated:
  *   • If `TOUR_CONFIG.life.pigeons.model` points to a rigged .glb, it is loaded
@@ -23,13 +23,12 @@
 
 import { loadTourDependencies } from '@/ar/deps';
 import { PigeonAnimator, disposeWingGeometryCache } from './pigeon-animator.js';
+import { loadVisitor } from './terrace-visitor.js';
 import { downshiftMaterialForLowTier, loadCachedGLTF } from './model-cache.js';
 
 const { THREE, GLTFLoader, skeletonClone } = await loadTourDependencies();
 
 const PIGEON_COLORS = [0x8a8d94, 0x6f727a, 0x9aa0a8, 0x5c5f66, 0xb7bcc4];
-const ROBE_COLORS = [0x9d4529, 0x2f5d74, 0x6b4a2b, 0x7a5230, 0x3f6d54, 0x8a6d3b];
-
 /** Shortest signed angle difference from `a` to `b` in [-π, π]. */
 function angleDelta(a, b) {
   let d = (b - a) % (Math.PI * 2);
@@ -73,11 +72,28 @@ export class TourLife {
 
   spawn() {
     if (this._pigeonsOn) this._spawnPigeons();               // async (model load)
-    if (this._peopleOn) {
-      const n = this.cfg.people.count[this.tier] ?? 4;
-      for (let i = 0; i < n; i++) this.people.push(this._makePerson());
-    }
+    if (this._peopleOn) this._spawnPeople();
     this._bindTap();
+  }
+
+  async _spawnPeople() {
+    const limit = this.tier === 'low' ? 1 : this.tier === 'high' ? 3 : 2;
+    const count = Math.min(limit, this.cfg.people.count[this.tier] ?? 1);
+    for (let i = 0; i < Math.min(2, count); i++) {
+      try {
+        const clone = i === 1 && count === 3 ? skeletonClone : null;
+        const actors = await loadVisitor(THREE, GLTFLoader, this.tier, this.cfg.people.walkSpeed, i === 0, clone);
+        for (const actor of actors) {
+          if (this._disposed) { actor.dispose(); continue; }
+          actor.group.visible = this._visible !== false;
+          this.people.push(actor);
+          this.scene.add(actor.group);
+        }
+        if (this._disposed) return;
+      } catch (error) {
+        console.warn('[tour/life] visitor unavailable', error);
+      }
+    }
   }
 
   /* ------------------------------------------------------------ pigeon flock */
@@ -141,6 +157,15 @@ export class TourLife {
       const pg = this._pigeonProto
         ? this._makeModelPigeon(startFlying, nearFront)
         : this._makePigeon(startFlying, nearFront);
+      // One of the existing flock forages on the raised left-hand flagstones.
+      if (i === initialFlyers) {
+        pg.terrace = true;
+        pg.baseY += .084;
+        pg.group.position.set(-2.12, pg.baseY, 3.71);
+        pg.group.rotation.y = pg.yaw = -Math.PI / 2;
+        pg.state = 'walk';
+        pg.groundTarget.set(-3.62, 0, 3.72);
+      }
       this.pigeons.push(pg);
     }
   }
@@ -347,22 +372,6 @@ export class TourLife {
     return pg;
   }
 
-  _makePerson() {
-    const g = new THREE.Group();
-    const robe = ROBE_COLORS[(Math.random() * ROBE_COLORS.length) | 0];
-    const bodyMat = new THREE.MeshLambertMaterial({ color: robe });
-    const skinMat = new THREE.MeshLambertMaterial({ color: 0xcaa472 });
-    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, 1.15, 7), bodyMat);
-    torso.position.y = 0.58;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 7, 6), skinMat);
-    head.position.y = 1.28;
-    g.add(torso, head);
-    const spot = this._clearSpot(this.cfg.innerRadius + 2, this.cfg.areaRadius);
-    g.position.copy(spot);
-    this.scene.add(g);
-    return { group: g, phase: Math.random() * 6.28, target: this._clearSpot(this.cfg.innerRadius + 2, this.cfg.areaRadius) };
-  }
-
   _groundSpot(minR, maxR) {
     const a = Math.random() * Math.PI * 2;
     const r = minR + Math.random() * (maxR - minR);
@@ -484,6 +493,8 @@ export class TourLife {
     pg.orbitAngle = Math.atan2(pg.group.position.z, pg.group.position.x);
 
     pg.launchDir.copy(this._dir);
+    // Leave the platform towards the open square, clear of the statuary.
+    if (pg.terrace) pg.launchDir.set(-.65, 0, 1).normalize();
     pg.state = 'crouch';
     pg.stateTimer = 0.10 + Math.random() * 0.05; // crisp spring-load crouch before leap
     pg.currentSpeed = 0;
@@ -506,6 +517,15 @@ export class TourLife {
   }
 
   _beginLanding(pg, cameraPos) {
+    if (pg.terrace) {
+      // Wait for the front arc of the orbit so descent never crosses the roof.
+      if (pg.group.position.z < 7 || pg.group.position.x > -1 ||
+          Math.hypot(cameraPos.x + 2.9, cameraPos.z - 3.8) < 1.8) return;
+      pg.landTarget.set(-2.9, pg.baseY, 3.88);
+      pg.gliding = false;
+      pg.state = 'land';
+      return;
+    }
     const fleeR2 = (this.cfg.pigeons.fleeRadius || 6) ** 2;
     let spot;
     let tries = 0;
@@ -650,7 +670,10 @@ export class TourLife {
               pg.stateTimer = 1.6 + Math.random() * 2.5;
             } else {
               // Short organic foraging hops/struts (1.4–4.8m) rather than long marches
-              if (Math.random() < 0.78) {
+              if (pg.terrace) {
+                const x = pg.group.position.x < -2.85 ? -1.94 : -3.72;
+                pg.groundTarget.set(x, 0, 3.68 + Math.random() * .24);
+              } else if (Math.random() < 0.78) {
                 const a = pg.yaw + (Math.random() - 0.5) * 2.4;
                 const r = 1.4 + Math.random() * 3.4;
                 const nx = pg.group.position.x + Math.sin(a) * r;
@@ -670,7 +693,8 @@ export class TourLife {
         }
 
         // Keep feet grounded and outside all temple footprints
-        this._avoid(pg.group.position);
+        if (pg.terrace) pg.group.position.clamp(this._tmp.set(-3.94, -1, 3.62), this._dir.set(-1.78, 2, 4.23));
+        else this._avoid(pg.group.position);
         pg.group.position.y = damp(pg.group.position.y, pg.baseY, 14);
         pg.pitch = damp(pg.pitch, 0, 10);
         pg.bank = damp(pg.bank, 0, 10);
@@ -680,7 +704,10 @@ export class TourLife {
         }
 
         // Scatter if the viewer walks too close
-        if (camDistSq < fleeR2) {
+        const visitor = pg.terrace && this.people[0]?.group;
+        if (visitor?.visible && visitor.position.distanceToSquared(pg.group.position) < 1.2 ** 2) {
+          this._startTakeoff(pg, visitor.position, false);
+        } else if (camDistSq < (pg.terrace ? 1.2 ** 2 : fleeR2)) {
           this._startTakeoff(pg, cameraPos, true);
         }
       } else if (pg.state === 'crouch') {
@@ -723,7 +750,7 @@ export class TourLife {
 
         // Keep clear of main temple spire during takeoff
         const rFromCenter = Math.hypot(pg.group.position.x, pg.group.position.z);
-        if (rFromCenter < innerR + 1.5) {
+        if (!pg.terrace && rFromCenter < innerR + 1.5) {
           const push = (innerR + 1.5) / Math.max(0.1, rFromCenter);
           pg.group.position.x *= push;
           pg.group.position.z *= push;
@@ -851,7 +878,10 @@ export class TourLife {
           pg.currentSpeed = 0.45;
           const settleX = pg.group.position.x + Math.sin(pg.yaw) * 1.1;
           const settleZ = pg.group.position.z + Math.cos(pg.yaw) * 1.1;
-          if (!this._blocked(settleX, settleZ)) {
+          if (pg.terrace) {
+            pg.state = 'peck';
+            pg.stateTimer = 1.6;
+          } else if (!this._blocked(settleX, settleZ)) {
             pg.groundTarget.set(settleX, 0, settleZ);
             pg.state = 'walk';
             pg.stateTimer = 1.4;
@@ -928,31 +958,18 @@ export class TourLife {
       }
     }
 
-    // People: stroll, give way when the viewer is close.
-    const giveWay2 = 2.2 * 2.2;
-    for (const pr of this.people) {
-      this._dir.subVectors(pr.target, pr.group.position); this._dir.y = 0;
-      const d = this._dir.length();
-      if (d < 0.5) { pr.target.copy(this._clearSpot(innerR + 2, this.cfg.areaRadius)); }
-      else {
-        this._dir.multiplyScalar(1 / d);
-        this._tmp.set(pr.group.position.x - cameraPos.x, 0, pr.group.position.z - cameraPos.z);
-        if (this._tmp.lengthSq() < giveWay2) { this._tmp.normalize(); this._dir.addScaledVector(this._tmp, 1.2).normalize(); }
-        pr.group.position.addScaledVector(this._dir, this.cfg.people.walkSpeed * dt);
-        this._avoid(pr.group.position); // don't stroll through temples
-        pr.group.rotation.y = Math.atan2(this._dir.x, this._dir.z);
-        pr.group.position.y = Math.abs(Math.sin(t * 3 + pr.phase)) * 0.04;
-      }
-    }
+    for (const actor of this.people) actor.update(dt, cameraPos);
   }
 
   /** Show/hide all creatures (used when entering/leaving AR walk). */
   setVisible(v) {
+    this._visible = v;
     this.pigeons.forEach((p) => { p.group.visible = v; });
     this.people.forEach((p) => { p.group.visible = v; });
   }
 
   dispose() {
+    this._disposed = true;
     this._teardownTap && this._teardownTap();
     this.pigeons.forEach((p) => {
       if (p.mixer) p.mixer.stopAllAction();
@@ -964,7 +981,10 @@ export class TourLife {
       this._lowTierMat = null;
     }
     disposeWingGeometryCache();
-    this.people.forEach((p) => { this.scene.remove(p.group); p.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); });
+    this.people.forEach((p) => {
+      this.scene.remove(p.group);
+      p.dispose();
+    });
     this.pigeons = []; this.people = [];
   }
 }
