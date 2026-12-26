@@ -139,9 +139,7 @@ export class ARController {
     this._fpsBefore = 0
     this._probeTimer = 0
 
-    let urlHud = false
-    try { urlHud = new URLSearchParams(location.search).has('hud') } catch {}
-    this._hudOn = this.q.debugHud || urlHud
+    this._hudOn = this.q.debugHud
 
     this._onResize = () => {
       if (this.renderer && Math.abs(this.renderer.getPixelRatio() - this._curPR) > 0.02) {
@@ -216,8 +214,10 @@ export class ARController {
   _applyUrlOverrides() {
     let p
     try { p = new URLSearchParams(location.search) } catch { return }
+    this.config.quality ??= {}
     if (p.has('tier')) this.config.quality.tier = p.get('tier')
     if (p.has('preset')) this.config.quality.preset = p.get('preset')
+    if (p.has('hud')) this.config.quality.debugHud = true
     if (p.has('env')) this.config.environment.mode = p.get('env')
     if (p.has('cam')) {
       const n = parseInt(p.get('cam'), 10)
@@ -243,7 +243,9 @@ export class ARController {
             if (v.height == null) v.height = { ideal: Math.round((w * 9) / 16) }
             constraints = { ...constraints, video: v }
           }
-        } catch {}
+        } catch {
+          // Pass the original request through if the camera hints cannot be applied.
+        }
         return orig(constraints)
       }
       this._camPatched = true
@@ -254,7 +256,11 @@ export class ARController {
 
   _restoreGUM() {
     if (this._camPatched && this._origGUM) {
-      try { navigator.mediaDevices.getUserMedia = this._origGUM } catch {}
+      try {
+        navigator.mediaDevices.getUserMedia = this._origGUM
+      } catch {
+        // A read-only mediaDevices implementation must not block cleanup.
+      }
       this._camPatched = false
     }
   }
@@ -877,7 +883,11 @@ export class ARController {
     this.evalTelemetry?.dispose()
     this.audio.dispose()
     this._nextStrike = null
-    try { await this.mindar?.stop() } catch {}
+    try {
+      await this.mindar?.stop()
+    } catch {
+      // Still remove the overlays if the camera session has already ended.
+    }
     // MindAR appends scanning/loading overlays inside the container; clear them on exit.
     if (this.container) this.container.innerHTML = ''
   }
@@ -891,7 +901,6 @@ export class ARController {
 
   _tick() {
     if (this._stopped) return
-    const { THREE } = this
     const now = performance.now() * 0.001
     if (this.q?.maxFps > 0 && this._lastEnvT && (now - this._lastEnvT) < (1 / this.q.maxFps) * 0.95) {
       return

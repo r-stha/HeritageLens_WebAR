@@ -113,7 +113,11 @@ export class SpatialAudio {
           a.preload = 'auto'
           a.addEventListener('error', () => {})
           if (this.ctx && this._thunderGain) {
-            try { this.ctx.createMediaElementSource(a).connect(this._thunderGain) } catch {}
+            try {
+              this.ctx.createMediaElementSource(a).connect(this._thunderGain)
+            } catch {
+              // Keep the element in the pool for direct playback without Web Audio.
+            }
           }
           this._thunderPool.push(a)
         }
@@ -125,7 +129,9 @@ export class SpatialAudio {
       el.volume = v
       el.currentTime = 0
       el.play()?.catch(() => {})
-    } catch {}
+    } catch {
+      // Skip this strike if the browser cannot prepare or play the clip.
+    }
   }
 
   startRain() {
@@ -153,21 +159,28 @@ export class SpatialAudio {
       if (this._rainEl.paused) {
         this._rainEl.play()?.catch(() => {})
       }
-    } catch {}
+    } catch {
+      // Rain animation can continue without its optional soundtrack.
+    }
+  }
+
+  _pauseElement(el, rewind = false) {
+    try {
+      if (!el || el.paused) return
+      el.pause()
+      if (rewind) el.currentTime = 0
+    } catch {
+      // A failed seek on one element must not prevent the others from stopping.
+    }
   }
 
   stopRain() {
-    try { if (this._rainEl && !this._rainEl.paused) this._rainEl.pause() } catch {}
+    this._pauseElement(this._rainEl)
   }
 
   stopThunder() {
-    try {
-      if (this._thunderPool) {
-        for (const el of this._thunderPool) {
-          if (!el.paused) { el.pause(); el.currentTime = 0 }
-        }
-      }
-    } catch {}
+    if (!this._thunderPool) return
+    for (const el of this._thunderPool) this._pauseElement(el, true)
   }
 
   setRainVolume(v) {
@@ -204,11 +217,13 @@ export class SpatialAudio {
       if (this._nightEl.paused) {
         this._nightEl.play()?.catch(() => {})
       }
-    } catch {}
+    } catch {
+      // The night scene remains usable when audio playback is unavailable.
+    }
   }
 
   stopNight() {
-    try { if (this._nightEl && !this._nightEl.paused) this._nightEl.pause() } catch {}
+    this._pauseElement(this._nightEl)
   }
 
   setNightVolume(v) {
@@ -251,18 +266,15 @@ export class SpatialAudio {
       if (this._walkEl.paused) {
         this._walkEl.play()?.catch(() => {})
       }
-    } catch {}
+    } catch {
+      // Footsteps are optional and must never interrupt movement.
+    }
   }
 
   /** Pause the walking sound immediately when movement stops. */
   stopWalk() {
     this._walkIdleSec = 0
-    try {
-      if (this._walkEl && !this._walkEl.paused) {
-        this._walkEl.pause()
-        this._walkEl.currentTime = 0
-      }
-    } catch {}
+    this._pauseElement(this._walkEl, true)
   }
 
   setWalkVolume(v) {
@@ -320,7 +332,9 @@ export class SpatialAudio {
       el.currentTime = 0
       el.removeAttribute('src')
       el.load()
-    } catch {}
+    } catch {
+      // Continue releasing the other clips if this element is no longer usable.
+    }
   }
 
   dispose() {
@@ -344,7 +358,9 @@ export class SpatialAudio {
       if (this.ctx && this.ctx.state !== 'closed') {
         this.ctx.close().catch(() => {})
       }
-    } catch {}
+    } catch {
+      // Drop references even if the browser has already closed the context.
+    }
     this.ctx = null
     this.panner = null
     this.masterGain = null
